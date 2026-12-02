@@ -1,0 +1,35 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Start TamparTrack server",
+			"type": "shell",
+			"command": "powershell",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				"d:\\Project\\SBR-Satria\\Document\\Tracker\\server.ps1",
+				"-NoBrowser"
+			],
+			"isBackground": true
+		},
+		{
+			"label": "Verify patched tracker server",
+			"type": "shell",
+			"command": "powershell",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				"d:\\Project\\SBR-Satria\\Document\\Tracker\\server.ps1",
+				"-NoBrowser",
+				"-Port",
+				"8766"
+			],
+			"isBackground": true
+		}
+	]
+}

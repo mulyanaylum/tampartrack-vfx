@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TamparTrack – CGI / VFX Production Tracker</title>
+  <link rel="icon" type="image/png" href="assets/logo.png" />
+  <link rel="stylesheet" href="styles.css" />
+
+  <!-- Firebase Compatibility SDKs -->
+  <script defer src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+  <script defer src="https://www.gstatic.com/firebasejs/10.8.0/firebase-database-compat.js"></script>
+  <script defer src="https://www.gstatic.com/firebasejs/10.8.0/firebase-storage-compat.js"></script>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Production Bar (ShotGrid-inspired) -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand" title="TamparTrack – CGI/VFX Production Tracker">
+          <img class="brand-logo" src="assets/logo.png" alt="TamparTrack" />
+        </div>
+
+        <div class="project-switcher-wrap">
+          <button id="projectSwitcherBtn" class="project-switcher-btn" type="button">
+            <span class="project-dot"></span>
+            <span id="currentProjectName" class="project-name-text">Loading...</span>
+            <span id="currentProjectCode" class="project-code-badge">---</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <button id="removeActiveProjectBtn" class="btn btn-xs btn-ghost text-danger project-remove-btn hidden" type="button" title="Remove Active Project">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M3 6h18M8 6V3h8v3M19 6l-1 15H6L5 6M10 11v6M14 11v6"/>
+            </svg>
+            <span>Remove Project</span>
+          </button>
+          <div id="projectDropdown" class="dropdown-menu hidden"></div>
+        </div>
+
+        <nav class="main-nav" id="mainNav">
+          <button class="nav-tab active" data-view="shots">Shots</button>
+          <button class="nav-tab" data-view="assets">Assets</button>
+          <button class="nav-tab" data-view="tasks">Tasks</button>
+          <button class="nav-tab" data-view="versions">Versions & Dailies</button>
+          <button class="nav-tab" data-view="schedule">Schedule</button>
+          <button class="nav-tab" data-view="overview">Overview</button>
+          <button class="nav-tab" data-view="team">Team</button>
+        </nav>
+      </div>
+
+      <div class="topbar-right">
+        <div class="search-wrap">
+          <input type="text" id="globalSearchInput" class="input input-search" placeholder="Search shots, assets, tasks... (Ctrl+K)" />
+        </div>
+
+        <div class="quick-add-wrap">
+          <button id="quickAddBtn" class="btn btn-primary" type="button">New</button>
+          <div id="quickAddMenu" class="dropdown-menu hidden">
+            <button class="dropdown-item" data-create="shot">+ New Shot</button>
+            <button class="dropdown-item" data-create="asset">+ New Asset</button>
+            <button class="dropdown-item" data-create="task">+ New Task</button>
+            <button class="dropdown-item" data-create="version">+ Upload Version</button>
+            <button class="dropdown-item" data-create="project">+ New Project</button>
+          </div>
+        </div>
+
+        <div class="data-menu-wrap">
+          <button id="dataMenuBtn" class="btn btn-ghost" type="button">Data</button>
+          <div id="dataMenu" class="dropdown-menu hidden">
+            <button id="exportJsonBtn" class="dropdown-item" type="button">Export JSON</button>
+            <button id="importJsonBtn" class="dropdown-item" type="button">Import JSON</button>
+            <button id="exportCsvBtn" class="dropdown-item" type="button">Export Shots CSV</button>
+            <button id="resetDemoBtn" class="dropdown-item" type="button">Restore Bundled Data</button>
+            <input id="importJsonFile" class="hidden" type="file" accept="application/json,.json" />
+          </div>
+        </div>
+
+        <button id="storageBadge" class="btn btn-ghost storage-badge" type="button" title="Storage status">
+          <span id="storageModeLabel">Loading</span>
+          <span id="storageStatusText" class="hidden"></span>
+        </button>
+
+        <div class="role-switcher-wrap">
+          <select id="roleSelect" class="input select-xs" title="Switch active permission role">
+            <option value="artist">Role: Artist</option>
+            <option value="guest">Role: Guest (Read-only)</option>
+            <option value="admin">Role: Admin / Lead</option>
+            <option value="superuser">Role: Superuser</option>
+          </select>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Content Shell -->
+    <div class="content-body">
+      <main id="mainContent" class="view-container"></main>
+      <aside id="inspectorDrawer" class="inspector-panel hidden">
+        <div id="inspectorContent"></div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Modal Root -->
+  <div id="modalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div id="modalContainer" class="modal-dialog"></div>
+  </div>
+
+  <!-- Screening Room / Dailies Player Overlay -->
+  <div id="playerBackdrop" class="player-backdrop hidden" role="dialog" aria-modal="true">
+    <div id="playerContainer" class="player-shell"></div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
+  <!-- Application Scripts -->
+  <script defer src="js/utils.js"></script>
+  <script defer src="js/store.js"></script>
+  <script defer src="js/components/inspector.js"></script>
+  <script defer src="js/components/modals.js"></script>
+  <script defer src="js/views/overview.js"></script>
+  <script defer src="js/views/shots.js"></script>
+  <script defer src="js/views/assets.js"></script>
+  <script defer src="js/views/tasks.js"></script>
+  <script defer src="js/views/versions.js"></script>
+  <script defer src="js/views/schedule.js"></script>
+  <script defer src="js/views/team.js"></script>
+  <script defer src="js/app.js"></script>
+</body>
+</html>
