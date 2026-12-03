@@ -126,14 +126,22 @@
       btn.addEventListener("click", () => {
         const assetId = btn.getAttribute("data-quick-asset-task");
         const step = btn.getAttribute("data-step");
-        const t = Store.createTask({
-          entityType: "asset",
-          entityId: assetId,
-          step,
-          name: U.getDept(step).label,
-          status: "rdy"
-        });
-        if (t) ctx.openInspector("task", t.id);
+        try {
+          const task = Store.createTask({
+            entityType: "asset",
+            entityId: assetId,
+            step,
+            name: U.getDept(step).label,
+            status: "rdy"
+          });
+          if (!task) {
+            U.toast("Unable to create task. Check project access and try again.", "error");
+            return;
+          }
+          ctx.openInspector("task", task.id);
+        } catch (error) {
+          U.toast(error instanceof Error ? error.message : "Unable to create task.", "error");
+        }
       });
     });
 

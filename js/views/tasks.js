@@ -38,6 +38,7 @@
     const totalLog = tasks.reduce((a, t) => a + (Number(t.loggedHours) || 0), 0);
     const isAdmin = Store.isAdmin();
     const isGuest = Store.isGuest();
+    const canEditTasks = !isGuest;
 
     container.innerHTML = `
       <div class="view-toolbar">
@@ -49,7 +50,7 @@
           </h2>
           ${isAdmin
             ? `<span class="tag-chip">Admin Mode: Task editing enabled</span>`
-            : `<span class="count-pill" title="Task editing is restricted to Admin">${isGuest ? "Guest Mode: Read-only" : "Artist Mode: Read-only (Admin only)"}</span>`
+            : `<span class="count-pill">${isGuest ? "Guest Mode: Read-only" : "Artist Mode: Task editing enabled"}</span>`
           }
 
           <select class="filter-select" id="tskFilterAssignee">
@@ -79,7 +80,7 @@
         </div>
       </div>
 
-      ${viewState.mode === "grid" ? renderGrid(tasks, team, isAdmin) : renderBoard(tasks, isAdmin)}
+      ${viewState.mode === "grid" ? renderGrid(tasks, team, canEditTasks, isAdmin) : renderBoard(tasks, canEditTasks)}
     `;
 
     // Filters
@@ -113,7 +114,7 @@
       ctx.openModal("task");
     });
 
-    // Inline edits in grid (Admin only)
+    // Inline task edits are available to Admin and Artist roles.
     container.querySelectorAll("[data-task-status]").forEach((sel) => {
       sel.addEventListener("change", () => {
         if (Store.updateTask(sel.getAttribute("data-task-status"), { status: sel.value })) {
@@ -149,8 +150,8 @@
       });
     });
 
-    // Drag & Drop for Kanban (Admin only)
-    if (viewState.mode === "board" && isAdmin) {
+    // Drag & Drop for Kanban is available to Admin and Artist roles.
+    if (viewState.mode === "board" && canEditTasks) {
       let draggedTaskId = null;
       container.querySelectorAll(".kanban-card").forEach((card) => {
         card.addEventListener("dragstart", () => {
@@ -183,7 +184,7 @@
     }
   }
 
-  function renderGrid(tasks, team, isAdmin) {
+  function renderGrid(tasks, team, canEditTasks, canAssignTasks) {
     return `
       <div class="grid-scroll">
         <table class="prod-table">
@@ -222,9 +223,9 @@
                   <td>
                     <button class="entity-link" data-inspect-task="${U.esc(t.id)}">${U.esc(t.name)}</button>
                   </td>
-                  <td>${U.renderStatusSelect(t.status, `data-task-status="${U.esc(t.id)}" ${isAdmin ? "" : "disabled"}`)}</td>
+                  <td>${U.renderStatusSelect(t.status, `data-task-status="${U.esc(t.id)}" ${canEditTasks ? "" : "disabled"}`)}</td>
                   <td>
-                    <select class="filter-select" data-task-assignee="${U.esc(t.id)}" ${isAdmin ? "" : "disabled"}>
+                    <select class="filter-select" data-task-assignee="${U.esc(t.id)}" ${canAssignTasks ? "" : "disabled"} title="${canAssignTasks ? "Change assignee" : "Admin/Lead or Superuser role required"}">
                       <option value="">Unassigned</option>
                       ${team.map((m) => `<option value="${U.esc(m.id)}" ${t.assigneeId === m.id ? "selected" : ""}>${U.esc(m.name)}</option>`).join("")}
                     </select>
@@ -233,7 +234,7 @@
                   <td style="min-width:140px;">
                     <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:11.5px;">
                       <span class="mono ${over ? "text-danger" : ""}">${t.loggedHours || 0}h / ${t.bidHours || 0}h</span>
-                      <button class="btn btn-xs" data-log-hour="${U.esc(t.id)}" ${isAdmin ? "" : "disabled"} title="${isAdmin ? "Log +1 hour" : "Admin role required"}">+1h</button>
+                      <button class="btn btn-xs" data-log-hour="${U.esc(t.id)}" ${canEditTasks ? "" : "disabled"} title="${canEditTasks ? "Log +1 hour" : "Read-only"}">+1h</button>
                     </div>
                     <div class="progress-bar" style="margin-top:4px; height:4px;">
                       <div class="progress-fill" style="width:${pct}%; background:${over ? "#ef4444" : "#3b82f6"};"></div>
@@ -251,7 +252,7 @@
     `;
   }
 
-  function renderBoard(tasks, isAdmin) {
+  function renderBoard(tasks, canEditTasks) {
     const boardCols = U.STATUSES.filter((s) => s.code !== "omt");
     return `
       <div class="kanban-board">
@@ -272,7 +273,7 @@
                   const member = Store.getMember(t.assigneeId);
                   const entLabel = Store.entityLabel(t.entityType, t.entityId);
                   return `
-                    <div class="kanban-card" draggable="${isAdmin ? "true" : "false"}" style="${isAdmin ? "" : "cursor:pointer;"}" data-task-id="${U.esc(t.id)}" data-inspect-task="${U.esc(t.id)}">
+                    <div class="kanban-card" draggable="${canEditTasks ? "true" : "false"}" style="${canEditTasks ? "" : "cursor:pointer;"}" data-task-id="${U.esc(t.id)}" data-inspect-task="${U.esc(t.id)}">
                       <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:4px;">
                         <span class="mono text-secondary" style="font-size:11px;">${U.esc(entLabel)}</span>
                         <span class="prio-badge prio-${U.esc(t.priority || "normal")}">${U.esc(t.priority || "normal")}</span>

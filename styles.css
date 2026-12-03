@@ -245,6 +245,53 @@ button, input, select, textarea {
   border-radius: 2px 2px 0 0;
 }
 
+@media (max-width: 1050px) {
+  .topbar {
+    height: auto;
+    min-height: var(--topbar-height);
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    padding: 8px 12px;
+    gap: 6px;
+  }
+
+  .topbar-left,
+  .topbar-right {
+    width: 100%;
+    min-width: 0;
+    flex: none;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+  }
+
+  .main-nav {
+    flex: 1 1 100%;
+    width: 100%;
+    min-width: 0;
+    margin-left: 0;
+    scrollbar-width: none;
+  }
+
+  .main-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .nav-tab {
+    flex-shrink: 0;
+  }
+
+  .search-wrap {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .search-wrap .input-search {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
 /* Global Search */
 .global-search-wrap {
   position: relative;
@@ -417,7 +464,8 @@ button, input, select, textarea {
 /* ==========================================================================
    Workspace + Slide-over Inspector (ftrack style)
    ========================================================================== */
-.workspace-container {
+.workspace-container,
+.content-body {
   flex: 1;
   display: flex;
   min-height: 0;
@@ -425,9 +473,11 @@ button, input, select, textarea {
   position: relative;
 }
 
-.main-content {
+.main-content,
+.view-container {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   overflow: auto;
   display: flex;
   flex-direction: column;
@@ -604,6 +654,7 @@ button, input, select, textarea {
    ========================================================================== */
 .grid-scroll {
   flex: 1;
+  min-height: 0;
   overflow: auto;
 }
 
@@ -1323,6 +1374,79 @@ button, input, select, textarea {
   background: #ef4444;
   z-index: 4;
   pointer-events: none;
+}
+
+.gantt-bar-segmented {
+  padding: 0;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  z-index: 2;
+}
+
+.gantt-bar-segments {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 3px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.gantt-bar-seg {
+  position: absolute;
+  top: 3px;
+  height: 18px;
+  min-width: 4px;
+  border-right: 1px solid rgba(15, 17, 22, 0.55);
+  z-index: 1;
+  cursor: pointer;
+}
+
+.gantt-bar-seg:first-child {
+  border-top-left-radius: 3px;
+  border-bottom-left-radius: 3px;
+}
+
+.gantt-bar-seg:last-child {
+  border-right: none;
+  border-top-right-radius: 3px;
+  border-bottom-right-radius: 3px;
+}
+
+.gantt-bar-label {
+  position: relative;
+  z-index: 2;
+  padding: 0 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
+}
+
+.gantt-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 6px 14px;
+  background: rgba(255, 255, 255, 0.02);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.gantt-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.gantt-legend-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  display: inline-block;
 }
 
 /* ==========================================================================

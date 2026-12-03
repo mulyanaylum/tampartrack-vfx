@@ -11,6 +11,7 @@
   <script defer src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
   <script defer src="https://www.gstatic.com/firebasejs/10.8.0/firebase-database-compat.js"></script>
   <script defer src="https://www.gstatic.com/firebasejs/10.8.0/firebase-storage-compat.js"></script>
+  <script defer src="https://accounts.google.com/gsi/client"></script>
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -70,12 +71,17 @@
             <button id="exportJsonBtn" class="dropdown-item" type="button">Export JSON</button>
             <button id="importJsonBtn" class="dropdown-item" type="button">Import JSON</button>
             <button id="exportCsvBtn" class="dropdown-item" type="button">Export Shots CSV</button>
+            <button id="importShotsCsvBtn" class="dropdown-item hidden" type="button">Import Shots CSV...</button>
+            <button id="downloadShotsCsvTemplateBtn" class="dropdown-item hidden" type="button">Download Shot CSV Template</button>
+            <button id="exportGoogleSheetsBtn" class="dropdown-item hidden" type="button">Export All Data to Google Sheets...</button>
+            <a id="googleSheetsResultLink" class="dropdown-item hidden" target="_blank" rel="noopener noreferrer">Open latest Google Sheet</a>
             <button id="resetDemoBtn" class="dropdown-item" type="button">Restore Bundled Data</button>
             <input id="importJsonFile" class="hidden" type="file" accept="application/json,.json" />
+            <input id="importShotsCsvFile" class="hidden" type="file" accept="text/csv,.csv" />
           </div>
         </div>
 
-        <button id="storageBadge" class="btn btn-ghost storage-badge" type="button" title="Storage status">
+        <button id="storageBadge" class="btn btn-ghost storage-badge hidden" type="button" title="Storage status">
           <span id="storageModeLabel">Loading</span>
           <span id="storageStatusText" class="hidden"></span>
         </button>
@@ -116,6 +122,7 @@
   <!-- Application Scripts -->
   <script defer src="js/utils.js"></script>
   <script defer src="js/store.js"></script>
+  <script defer src="js/data-tools.js"></script>
   <script defer src="js/components/inspector.js"></script>
   <script defer src="js/components/modals.js"></script>
   <script defer src="js/views/overview.js"></script>

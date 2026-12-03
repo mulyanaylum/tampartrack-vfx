@@ -81,6 +81,11 @@
     const team = toArray(data.team);
     if (!projects || !projects.length || [shots, assets, tasks, versions, notes, team].some((items) => !items)) return null;
     if (projects.some((project) => !project || !project.id || !project.code)) return null;
+    tasks.forEach((task) => {
+      if (task && task.statusHistory && !Array.isArray(task.statusHistory)) {
+        task.statusHistory = toArray(task.statusHistory) || [];
+      }
+    });
     return {
       activeProjectId: projects.some((project) => project.id === data.activeProjectId)
         ? data.activeProjectId
@@ -456,7 +461,27 @@
   function getTeam() { return state.team; }
   function getMember(id) { return state.team.find((member) => member.id === id) || null; }
 
+  function localDateStartISO(dateStr) {
+    if (!dateStr) return new Date().toISOString();
+    const d = new Date(`${dateStr}T00:00:00`);
+    return isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+  }
+
+  function recordStatusHistory(task, nextStatus, timestamp) {
+    if (!task || !nextStatus) return;
+    const at = timestamp || new Date().toISOString();
+    if (!Array.isArray(task.statusHistory) || task.statusHistory.length === 0) {
+      task.statusHistory = [{ status: task.status || nextStatus, at }];
+    }
+    const last = task.statusHistory[task.statusHistory.length - 1];
+    if (!last || last.status !== nextStatus) {
+      task.statusHistory.push({ status: nextStatus, at });
+    }
+  }
+
   function makeTask(data, projectId) {
+    const startDate = (data && data.startDate) || U.todayISO();
+    const initialStatus = (data && data.status) || "wtg";
     const task = Object.assign({
       id: createId("tsk"),
       projectId,
@@ -464,20 +489,82 @@
       entityId: "",
       step: "",
       name: "",
-      status: "wtg",
+      status: initialStatus,
       assigneeId: "",
       priority: "normal",
       bidHours: 0,
       loggedHours: 0,
-      startDate: U.todayISO(),
-      endDate: U.addDaysISO(U.todayISO(), 7)
+      startDate,
+      endDate: U.addDaysISO(U.todayISO(), 7),
+      statusHistory: [{ status: initialStatus, at: localDateStartISO(startDate) }]
     }, data, { projectId });
+    if (!Array.isArray(task.statusHistory) || task.statusHistory.length === 0) {
+      task.statusHistory = [{ status: task.status, at: localDateStartISO(task.startDate) }];
+    }
     return task;
+  }
+
+  function normalizeDuplicateValue(value) {
+    return String(value || "").trim().toLowerCase();
+  }
+
+  function getNamedEntities(entityType, projectId, entity) {
+    const records = entityType === "asset" ? state.assets : state.shots;
+    const code = normalizeDuplicateValue(entity.code);
+    const sequence = normalizeDuplicateValue(entity.sequence);
+    if (!code) return [];
+    return records.filter((record) =>
+      record.projectId === projectId &&
+      normalizeDuplicateValue(record.code) === code &&
+      (entityType === "asset" || normalizeDuplicateValue(record.sequence) === sequence)
+    );
+  }
+
+  function findTaskConflict(entityType, projectId, entity, candidate) {
+    const entityIds = new Set(getNamedEntities(entityType, projectId, entity).map((record) => record.id));
+    const step = normalizeDuplicateValue(candidate.step);
+    const name = normalizeDuplicateValue(candidate.name);
+    if (!entityIds.size || (!step && !name)) return null;
+    return state.tasks.find((task) =>
+      task.projectId === projectId &&
+      task.entityType === entityType &&
+      entityIds.has(task.entityId) &&
+      ((step && normalizeDuplicateValue(task.step) === step) ||
+        (name && normalizeDuplicateValue(task.name) === name))
+    ) || null;
+  }
+
+  function ensureTaskAvailable(entityType, projectId, entity, candidate) {
+    const conflict = findTaskConflict(entityType, projectId, entity, candidate);
+    if (!conflict) return;
+
+    const candidateStep = normalizeDuplicateValue(candidate.step);
+    const sameStep = Boolean(candidateStep) && normalizeDuplicateValue(conflict.step) === candidateStep;
+    const reason = sameStep
+      ? `pipeline step "${U.getDept(candidate.step).label}"`
+      : `task name "${String(candidate.name || "").trim()}"`;
+    const entityLabel = entityType === "asset" ? "asset" : "shot";
+    const sequence = entityType === "shot" ? ` in sequence "${String(entity.sequence || "").trim()}"` : "";
+    throw new Error(`Cannot add ${reason} to ${entityLabel} "${String(entity.code || "").trim()}"${sequence}: it already exists.`);
+  }
+
+  function ensureDefaultStepsAvailable(entityType, projectId, entity, defaultSteps) {
+    defaultSteps.forEach((step) => {
+      const department = U.getDept(step);
+      ensureTaskAvailable(entityType, projectId, entity, {
+        step: department.id,
+        name: department.label
+      });
+    });
   }
 
   function createShotRecord(data, projectId) {
     const shotData = Object.assign({}, data);
-    const defaultSteps = Array.isArray(shotData.defaultSteps) ? shotData.defaultSteps : [];
+    const defaultSteps = Array.from(new Set(
+      (Array.isArray(shotData.defaultSteps) ? shotData.defaultSteps : [])
+        .map((step) => normalizeDuplicateValue(step))
+        .filter(Boolean)
+    ));
     delete shotData.defaultSteps;
     const shot = Object.assign({
       id: shotData.id || createId("sh"),
@@ -497,6 +584,7 @@
       dueDate: U.addDaysISO(U.todayISO(), 14),
       thumbnail: ""
     }, shotData, { projectId });
+    ensureDefaultStepsAvailable("shot", projectId, shot, defaultSteps);
     state.shots.push(shot);
     defaultSteps.forEach((step) => {
       const department = U.getDept(step);
@@ -505,6 +593,8 @@
         entityId: shot.id,
         step,
         name: department.label,
+        status: shot.status,
+        priority: shot.priority,
         endDate: shot.dueDate
       }, projectId));
     });
@@ -521,21 +611,147 @@
     return shot;
   }
 
+  function importShotRows(rows) {
+    if (!isAdmin()) throw new Error("Only Admin/Lead can import shots.");
+    if (!Array.isArray(rows) || rows.length === 0) throw new Error("The CSV contains no shots to import.");
+    const projectId = getActiveProjectId();
+    if (!projectId) throw new Error("Select a project before importing shots.");
+
+    const originalState = state;
+    state = clone(state);
+    const timestamp = new Date().toISOString();
+    const result = { created: 0, updated: 0, tasksCreated: 0 };
+
+    try {
+      rows.forEach((row) => {
+        if (!row || !String(row.code || "").trim()) throw new Error("Every imported shot must have a shot code.");
+        const code = String(row.code).trim();
+        const sequence = String(row.sequence || "SQ010").trim();
+        const matches = state.shots.filter((shot) =>
+          shot.projectId === projectId &&
+          normalizeDuplicateValue(shot.sequence) === normalizeDuplicateValue(sequence) &&
+          normalizeDuplicateValue(shot.code) === normalizeDuplicateValue(code)
+        );
+        if (matches.length > 1) throw new Error(`Shot code "${code}" matches multiple existing shots.`);
+
+        const isNew = matches.length === 0;
+        const baseStatus = row.status || (matches[0] && matches[0].status) || "wtg";
+        const newShotData = {
+          sequence,
+          code,
+          status: baseStatus,
+          priority: row.priority || "normal",
+          defaultSteps: U.DEPARTMENTS.map((department) => department.id)
+        };
+        ["description", "cutIn", "cutOut", "fps", "dueDate"].forEach((field) => {
+          if (row[field] !== undefined) newShotData[field] = row[field];
+        });
+        const shot = isNew ? createShotRecord(newShotData, projectId) : matches[0];
+
+        if (isNew) {
+          result.created += 1;
+        } else {
+          result.updated += 1;
+          shot.code = code;
+          if (row.sequence) shot.sequence = row.sequence;
+          if (row.description !== undefined) shot.description = row.description;
+          if (row.cutIn !== undefined) shot.cutIn = row.cutIn;
+          if (row.cutOut !== undefined) shot.cutOut = row.cutOut;
+          if (row.fps !== undefined) shot.fps = row.fps;
+          if (row.dueDate) shot.dueDate = row.dueDate;
+          if (row.priority) shot.priority = row.priority;
+          if (row.status) shot.status = row.status;
+        }
+
+        const shotTasks = () => state.tasks.filter((task) =>
+          task.projectId === projectId && task.entityType === "shot" && task.entityId === shot.id
+        );
+        let currentTasks = shotTasks();
+        if (!isNew && row.status) {
+          currentTasks.forEach((task) => recordStatusHistory(task, row.status, timestamp));
+          currentTasks.forEach((task) => { task.status = row.status; });
+        }
+
+        U.DEPARTMENTS.forEach((department) => {
+          if (currentTasks.some((task) => task.step === department.id)) return;
+          ensureTaskAvailable("shot", projectId, shot, {
+            step: department.id,
+            name: department.label
+          });
+          const task = makeTask({
+            entityType: "shot",
+            entityId: shot.id,
+            step: department.id,
+            name: department.label,
+            status: baseStatus,
+            priority: row.priority || shot.priority,
+            endDate: shot.dueDate
+          }, projectId);
+          task.statusHistory = [{ status: task.status, at: timestamp }];
+          state.tasks.push(task);
+          result.tasksCreated += 1;
+        });
+        currentTasks = shotTasks();
+
+        if (row.dueDate || row.priority) {
+          currentTasks.forEach((task) => {
+            if (row.dueDate) task.endDate = row.dueDate;
+            if (row.priority) task.priority = row.priority;
+          });
+        }
+
+        const importedSteps = row.stepStatuses || {};
+        U.DEPARTMENTS.forEach((department) => {
+          const nextStatus = importedSteps[department.id];
+          if (!nextStatus) return;
+          const task = currentTasks.find((item) => item.step === department.id);
+          if (!task) return;
+          if (isNew) {
+            task.status = nextStatus;
+            task.statusHistory = [{ status: nextStatus, at: timestamp }];
+          } else {
+            recordStatusHistory(task, nextStatus, timestamp);
+            task.status = nextStatus;
+          }
+        });
+
+        if (!row.status && Object.keys(importedSteps).length > 0) {
+          shot.status = computeShotStatusFromTasks(currentTasks, shot.status);
+        }
+      });
+    } catch (error) {
+      state = originalState;
+      throw error;
+    }
+
+    persist();
+    notify();
+    return result;
+  }
+
   function batchCreateShots(options) {
     if (!canWrite()) return [];
     const projectId = getActiveProjectId();
     if (!projectId) return [];
     const count = Math.max(0, Math.min(50, Math.floor(Number(options.count) || 0)));
+    if (!count) return [];
     const created = [];
-    for (let index = 0; index < count; index += 1) {
-      const number = Number(options.startNum || 0) + index * Number(options.stepNum || 1);
-      created.push(createShotRecord({
-        sequence: options.sequence,
-        code: `${options.prefix || "SH"}${String(number).padStart(3, "0")}`,
-        cutIn: options.cutIn,
-        cutOut: options.cutOut,
-        defaultSteps: options.defaultSteps
-      }, projectId));
+    const originalState = state;
+    state = clone(state);
+    try {
+      for (let index = 0; index < count; index += 1) {
+        const number = Number(options.startNum || 0) + index * Number(options.stepNum || 1);
+        created.push(createShotRecord({
+          sequence: options.sequence,
+          code: `${options.prefix || "SH"}${String(number).padStart(3, "0")}`,
+          cutIn: options.cutIn,
+          cutOut: options.cutOut,
+          defaultSteps: options.defaultSteps
+        }, projectId));
+      }
+    } catch (error) {
+      state = originalState;
+      throw error;
     }
     if (created.length) {
       persist();
@@ -549,7 +765,11 @@
     const projectId = getActiveProjectId();
     if (!projectId) return false;
     const assetData = Object.assign({}, data);
-    const defaultSteps = Array.isArray(assetData.defaultSteps) ? assetData.defaultSteps : [];
+    const defaultSteps = Array.from(new Set(
+      (Array.isArray(assetData.defaultSteps) ? assetData.defaultSteps : [])
+        .map((step) => normalizeDuplicateValue(step))
+        .filter(Boolean)
+    ));
     delete assetData.defaultSteps;
     const asset = Object.assign({
       id: createId("ast"),
@@ -560,6 +780,7 @@
       description: "",
       thumbnail: ""
     }, assetData, { projectId });
+    ensureDefaultStepsAvailable("asset", projectId, asset, defaultSteps);
     state.assets.push(asset);
     defaultSteps.forEach((step) => {
       const department = U.getDept(step);
@@ -575,14 +796,129 @@
     return asset;
   }
 
+  function computeShotStatusFromTasks(tasks, fallbackStatus) {
+    if (!tasks || tasks.length === 0) return fallbackStatus;
+    const active = tasks.filter((t) => t.status !== "omt");
+    if (active.length === 0) return "omt";
+    const statuses = active.map((t) => t.status);
+    if (statuses.includes("rtk")) return "rtk";
+    if (statuses.includes("rev")) return "rev";
+    if (statuses.includes("ip")) return "ip";
+    if (statuses.every((s) => s === "fin")) return "fin";
+    if (statuses.every((s) => s === "apr" || s === "fin")) return "apr";
+    if (statuses.some((s) => s === "apr" || s === "fin")) return "ip";
+    if (statuses.includes("rdy")) return "rdy";
+    return "wtg";
+  }
+
+  function getPipelineOrder(entityType) {
+    return entityType === "asset"
+      ? U.ASSET_STEPS.map((d) => d.id)
+      : U.DEPARTMENTS.map((d) => d.id);
+  }
+
+  function advanceNextStepToReady(task) {
+    if (!task || !task.entityId || !task.step) return;
+    if (task.status !== "apr" && task.status !== "fin") return;
+    const order = getPipelineOrder(task.entityType);
+    const idx = order.indexOf(task.step);
+    if (idx === -1) return;
+
+    const entityTasks = state.tasks.filter(
+      (t) => t.entityType === task.entityType && t.entityId === task.entityId && t.status !== "omt"
+    );
+    const currentStepTasks = entityTasks.filter((t) => t.step === task.step);
+    if (!currentStepTasks.length || !currentStepTasks.every((t) => t.status === "apr" || t.status === "fin")) {
+      return;
+    }
+
+    const promoteStep = (stepId) => {
+      const tasksForStep = entityTasks.filter((t) => t.step === stepId);
+      if (!tasksForStep.length) return false;
+      tasksForStep.forEach((nextTask) => {
+        if (nextTask.status === "wtg") {
+          recordStatusHistory(nextTask, "rdy");
+          nextTask.status = "rdy";
+        }
+      });
+      return true;
+    };
+
+    if (task.entityType === "shot" && task.step === "anim") {
+      promoteStep("fx");
+      const lightingIdx = order.indexOf("lighting");
+      for (let nextIdx = lightingIdx; nextIdx < order.length; nextIdx += 1) {
+        if (promoteStep(order[nextIdx])) break;
+      }
+      return;
+    }
+
+    for (let nextIdx = idx + 1; nextIdx < order.length; nextIdx += 1) {
+      if (promoteStep(order[nextIdx])) break;
+    }
+  }
+
+  function syncNewTaskReadyFromPrevStep(task) {
+    if (!task || !task.entityId || !task.step || task.status !== "wtg") return;
+    const order = getPipelineOrder(task.entityType);
+    const idx = order.indexOf(task.step);
+    if (idx <= 0) return;
+
+    const entityTasks = state.tasks.filter(
+      (t) => t.entityType === task.entityType && t.entityId === task.entityId && t.status !== "omt"
+    );
+    if (task.entityType === "shot" && task.step === "lighting") {
+      const animTasks = entityTasks.filter((t) => t.step === "anim");
+      if (animTasks.length > 0 && animTasks.every((t) => t.status === "apr" || t.status === "fin")) {
+        recordStatusHistory(task, "rdy");
+        task.status = "rdy";
+        return;
+      }
+    }
+    for (let prevIdx = idx - 1; prevIdx >= 0; prevIdx -= 1) {
+      const prevStepTasks = entityTasks.filter((t) => t.step === order[prevIdx]);
+      if (prevStepTasks.length > 0) {
+        if (prevStepTasks.every((t) => t.status === "apr" || t.status === "fin")) {
+          recordStatusHistory(task, "rdy");
+          task.status = "rdy";
+        }
+        break;
+      }
+    }
+  }
+
+  function syncShotFromTasks(shotId, options) {
+    const shot = getShot(shotId);
+    if (!shot) return;
+    const shotTasks = state.tasks.filter((t) => t.entityType === "shot" && t.entityId === shotId);
+    if (options.syncStatus && shotTasks.length > 0) {
+      shot.status = computeShotStatusFromTasks(shotTasks, shot.status);
+    }
+    if (options.syncDueDate) {
+      const endDates = shotTasks.map((t) => t.endDate).filter(Boolean).sort();
+      if (endDates.length > 0) {
+        shot.dueDate = endDates[endDates.length - 1];
+      }
+    }
+  }
+
   function createTask(data) {
     if (!canWrite()) return false;
     const projectId = getActiveProjectId();
     if (!projectId || !data || !data.entityId) return false;
     const parent = data.entityType === "asset" ? getAsset(data.entityId) : getShot(data.entityId);
     if (!parent) return false;
+    ensureTaskAvailable(data.entityType === "asset" ? "asset" : "shot", projectId, parent, data);
     const task = makeTask(data, projectId);
     state.tasks.push(task);
+    syncNewTaskReadyFromPrevStep(task);
+    advanceNextStepToReady(task);
+    if (task.entityType === "shot" && task.entityId) {
+      syncShotFromTasks(task.entityId, {
+        syncStatus: true,
+        syncDueDate: Boolean(task.endDate)
+      });
+    }
     persist();
     notify();
     return task;
@@ -614,6 +950,20 @@
       createdAt: new Date().toISOString()
     }, data, { projectId });
     state.versions.push(version);
+
+    const entityTasks = state.tasks.filter((task) =>
+      task.projectId === projectId && task.entityType === version.entityType && task.entityId === version.entityId
+    );
+    const defaultStep = version.entityType === "asset" ? "lookdev" : "comp";
+    const reviewTask = entityTasks.find((task) => task.id === version.taskId) ||
+      entityTasks.find((task) => task.step === defaultStep);
+    if (reviewTask) {
+      recordStatusHistory(reviewTask, version.status, version.createdAt);
+      reviewTask.status = version.status;
+      version.taskId = reviewTask.id;
+    }
+
+    entity.status = version.status;
     persist();
     notify();
     return version;
@@ -684,10 +1034,85 @@
     return true;
   }
 
-  function deleteTask(id) { return removeRecord("tasks", id); }
-  function updateShot(id, patch) { return updateRecord("shots", id, patch); }
+  function deleteTask(id) {
+    const task = getTask(id);
+    if (!canWrite() || !task) return false;
+    state.tasks = state.tasks.filter((item) => item.id !== id);
+    if (task.entityType === "shot" && task.entityId) {
+      syncShotFromTasks(task.entityId, { syncStatus: true, syncDueDate: false });
+    }
+    persist();
+    notify();
+    return true;
+  }
+
+  function updateShot(id, patch) {
+    if (!canWrite()) return false;
+    const shot = getShot(id);
+    if (!shot) return false;
+    const safePatch = Object.assign({}, patch);
+    delete safePatch.id;
+    delete safePatch.projectId;
+    if (Object.prototype.hasOwnProperty.call(safePatch, "status")) {
+      state.tasks
+        .filter((task) => task.entityType === "shot" && task.entityId === id)
+        .forEach((task) => recordStatusHistory(task, safePatch.status));
+    }
+    Object.assign(shot, safePatch);
+
+    const shotTasks = state.tasks.filter((t) => t.entityType === "shot" && t.entityId === id);
+    if (Object.prototype.hasOwnProperty.call(safePatch, "status")) {
+      shotTasks.forEach((task) => {
+        task.status = shot.status;
+      });
+    }
+    if (Object.prototype.hasOwnProperty.call(safePatch, "dueDate") && safePatch.dueDate) {
+      shotTasks.forEach((task) => {
+        task.endDate = shot.dueDate;
+        if (task.startDate && task.startDate > shot.dueDate) {
+          task.startDate = shot.dueDate;
+        }
+      });
+    }
+    if (Object.prototype.hasOwnProperty.call(safePatch, "priority") && safePatch.priority) {
+      shotTasks.forEach((task) => { task.priority = shot.priority; });
+    }
+
+    persist();
+    notify();
+    return true;
+  }
+
   function updateAsset(id, patch) { return updateRecord("assets", id, patch); }
-  function updateTask(id, patch) { return updateRecord("tasks", id, patch); }
+
+  function updateTask(id, patch) {
+    if (!canWrite()) return false;
+    if (!isAdmin() && patch && Object.prototype.hasOwnProperty.call(patch, "assigneeId")) return false;
+    const task = getTask(id);
+    if (!task) return false;
+    const safePatch = Object.assign({}, patch);
+    delete safePatch.id;
+    delete safePatch.projectId;
+    if (Object.prototype.hasOwnProperty.call(safePatch, "status")) {
+      recordStatusHistory(task, safePatch.status);
+    }
+    Object.assign(task, safePatch);
+
+    if (Object.prototype.hasOwnProperty.call(safePatch, "status")) {
+      advanceNextStepToReady(task);
+    }
+
+    if (task.entityType === "shot" && task.entityId) {
+      syncShotFromTasks(task.entityId, {
+        syncStatus: Object.prototype.hasOwnProperty.call(safePatch, "status"),
+        syncDueDate: Object.prototype.hasOwnProperty.call(safePatch, "endDate")
+      });
+    }
+
+    persist();
+    notify();
+    return true;
+  }
 
   function updateVersion(id, patch) {
     if (!isAdmin()) return false;
@@ -851,6 +1276,7 @@
     getShots,
     getShot,
     createShot,
+    importShotRows,
     batchCreateShots,
     updateShot,
     deleteShot,

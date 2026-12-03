@@ -33,7 +33,7 @@
     if (Store.isGuest()) {
       contentEl.querySelectorAll(".inspector-body input, .inspector-body textarea, .inspector-body select, .inspector-header select")
         .forEach((control) => { control.disabled = true; });
-      contentEl.querySelectorAll("#inspSaveShotBtn, #inspDeleteShotBtn, #inspSaveAssetBtn, #inspDeleteAssetBtn, #inspDeleteTaskBtn, #inspSaveTaskBtn, #inspAddTaskBtn, #inspAddVersionBtn, #inspPublishFromTaskBtn, #inspPostNoteBtn")
+      contentEl.querySelectorAll("#inspSaveShotBtn, #inspDeleteShotBtn, #inspSaveAssetBtn, #inspDeleteAssetBtn, #inspDeleteTaskBtn, #inspSaveTaskBtn, #inspAddTaskBtn, #inspHeaderPublishBtn, #inspPublishFromTaskBtn, #inspPostNoteBtn")
         .forEach((button) => button.classList.add("hidden"));
       contentEl.querySelectorAll("#inspShotThumbInput, #inspAssetThumbInput")
         .forEach((input) => input.closest("label")?.classList.add("hidden"));
@@ -56,6 +56,7 @@
         </div>
         <div style="display:flex; align-items:center; gap:6px;">
           ${U.renderStatusSelect(shot.status, `id="inspShotStatus"`)}
+          <button class="btn btn-xs btn-primary" id="inspHeaderPublishBtn" type="button">+ Publish</button>
           <button class="btn btn-xs btn-ghost" id="inspCloseBtn" title="Close (Esc)">✕</button>
         </div>
       </div>
@@ -144,7 +145,7 @@
             <button class="btn btn-sm btn-primary" id="inspSaveShotBtn">Save Changes</button>
           </div>
         ` : activeTab === "tasks" ? renderEntityTasksTab("shot", shot, tasks, ctx)
-          : activeTab === "versions" ? renderEntityVersionsTab("shot", shot, versions, ctx)
+          : activeTab === "versions" ? renderEntityVersionsTab(versions)
           : renderEntityNotesTab("shot", shot.id, notes)}
       </div>
     `;
@@ -153,6 +154,9 @@
     el.querySelector("#inspShotStatus")?.addEventListener("change", (e) => {
       Store.updateShot(shot.id, { status: e.target.value });
       U.toast("Shot status updated", "success");
+    });
+    el.querySelector("#inspHeaderPublishBtn")?.addEventListener("click", () => {
+      ctx.openModal("version", { entityType: "shot", entityId: shot.id });
     });
     el.querySelector("#inspShotThumbInput")?.addEventListener("change", async (e) => {
       const file = e.target.files[0];
@@ -205,6 +209,7 @@
         </div>
         <div style="display:flex; align-items:center; gap:6px;">
           ${U.renderStatusSelect(asset.status, `id="inspAssetStatus"`)}
+          <button class="btn btn-xs btn-primary" id="inspHeaderPublishBtn" type="button">+ Publish</button>
           <button class="btn btn-xs btn-ghost" id="inspCloseBtn">✕</button>
         </div>
       </div>
@@ -256,7 +261,7 @@
             <button class="btn btn-sm btn-primary" id="inspSaveAssetBtn">Save Changes</button>
           </div>
         ` : activeTab === "tasks" ? renderEntityTasksTab("asset", asset, tasks, ctx)
-          : activeTab === "versions" ? renderEntityVersionsTab("asset", asset, versions, ctx)
+          : activeTab === "versions" ? renderEntityVersionsTab(versions)
           : renderEntityNotesTab("asset", asset.id, notes)}
       </div>
     `;
@@ -265,6 +270,9 @@
     el.querySelector("#inspAssetStatus")?.addEventListener("change", (e) => {
       Store.updateAsset(asset.id, { status: e.target.value });
       U.toast("Asset status updated", "success");
+    });
+    el.querySelector("#inspHeaderPublishBtn")?.addEventListener("click", () => {
+      ctx.openModal("version", { entityType: "asset", entityId: asset.id });
     });
     el.querySelector("#inspAssetThumbInput")?.addEventListener("change", async (e) => {
       const file = e.target.files[0];
@@ -297,14 +305,15 @@
     const allSteps = U.DEPARTMENTS.concat(U.ASSET_STEPS);
     const notes = Store.getNotes().filter((n) => n.entityType === task.entityType && n.entityId === task.entityId);
     const isAdmin = Store.isAdmin();
-    const disAttr = isAdmin ? "" : "disabled";
+    const isGuest = Store.isGuest();
+    const disAttr = isGuest ? "disabled" : "";
 
     el.innerHTML = `
       <div class="inspector-header">
         <div>
           <div class="inspector-eyebrow">
             Task · <button class="entity-link text-secondary mono" data-jump-entity="${U.esc(task.entityType)}" data-jump-id="${U.esc(task.entityId)}">${U.esc(entLabel)}</button>
-            ${isAdmin ? "" : `<span class="count-pill" style="margin-left:6px;">Read-only (Admin only)</span>`}
+            ${isGuest ? `<span class="count-pill" style="margin-left:6px;">Guest Mode: Read-only</span>` : ""}
           </div>
           <h3 class="inspector-title">${U.esc(task.name)}</h3>
         </div>
@@ -328,7 +337,7 @@
           </div>
           <div class="form-field">
             <label class="form-label">Assigned Artist</label>
-            <select class="select" id="inspTskAssignee" ${disAttr}>
+            <select class="select" id="inspTskAssignee" ${isAdmin ? "" : "disabled"} title="${isAdmin ? "Change assigned artist" : "Admin/Lead or Superuser role required"}">
               <option value="">Unassigned</option>
               ${team.map((m) => `<option value="${U.esc(m.id)}" ${task.assigneeId === m.id ? "selected" : ""}>${U.esc(m.name)}</option>`).join("")}
             </select>
@@ -357,7 +366,7 @@
         </div>
 
         <div style="display:flex; justify-content:space-between; gap:8px; margin-top:14px; padding-bottom:14px; border-bottom:1px solid var(--border-subtle);">
-          <button class="btn btn-sm btn-danger" id="inspDeleteTaskBtn" ${disAttr}>Delete</button>
+          <button class="btn btn-sm btn-danger" id="inspDeleteTaskBtn" ${isAdmin ? "" : "disabled"}>Delete</button>
           <div style="display:flex; gap:8px;">
             <button class="btn btn-sm" id="inspPublishFromTaskBtn">+ Publish Version</button>
             <button class="btn btn-sm btn-primary" id="inspSaveTaskBtn" ${disAttr}>Save</button>
@@ -381,16 +390,17 @@
       }
     });
     el.querySelector("#inspSaveTaskBtn")?.addEventListener("click", () => {
-      const updated = Store.updateTask(task.id, {
+      const patch = {
         name: el.querySelector("#inspTskName").value.trim(),
         step: el.querySelector("#inspTskStep").value,
-        assigneeId: el.querySelector("#inspTskAssignee").value,
         priority: el.querySelector("#inspTskPrio").value,
         bidHours: Number(el.querySelector("#inspTskBid").value),
         loggedHours: Number(el.querySelector("#inspTskLog").value),
         startDate: el.querySelector("#inspTskStart").value,
         endDate: el.querySelector("#inspTskEnd").value
-      });
+      };
+      if (Store.isAdmin()) patch.assigneeId = el.querySelector("#inspTskAssignee").value;
+      const updated = Store.updateTask(task.id, patch);
       if (updated) U.toast("Task saved", "success");
     });
     el.querySelector("#inspDeleteTaskBtn")?.addEventListener("click", () => {
@@ -439,11 +449,10 @@
     `;
   }
 
-  function renderEntityVersionsTab(entityType, entity, versions) {
+  function renderEntityVersionsTab(versions) {
     return `
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
         <span class="text-secondary" style="font-size:12px;">Published renders & playblasts</span>
-        <button class="btn btn-xs btn-primary" id="inspAddVersionBtn">+ Publish</button>
       </div>
       ${versions.length === 0 ? `<div class="empty-state" style="padding:24px;">No versions published yet.</div>` : versions.map((v) => {
         const m = Store.getMember(v.authorId);
@@ -506,9 +515,6 @@
   function bindEntitySubtabEvents(el, entityType, entityId, ctx) {
     el.querySelector("#inspAddTaskBtn")?.addEventListener("click", () => {
       ctx.openModal("task", { entityType, entityId });
-    });
-    el.querySelector("#inspAddVersionBtn")?.addEventListener("click", () => {
-      ctx.openModal("version", { entityType, entityId });
     });
     el.querySelectorAll("[data-jump-task]").forEach((card) => {
       card.addEventListener("click", () => ctx.openInspector("task", card.getAttribute("data-jump-task")));

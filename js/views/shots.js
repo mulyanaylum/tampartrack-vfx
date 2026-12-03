@@ -135,7 +135,7 @@
           <button class="btn btn-sm ${viewState.showPipelineCols ? "btn-primary" : ""}" id="shTogglePipe" title="Toggle Pipeline Step Matrix columns">
             Pipeline Steps
           </button>
-          <button class="btn btn-sm" id="shExportCsv">CSV</button>
+          ${Store.getRole() !== "artist" ? '<button class="btn btn-sm" id="shExportCsv">CSV</button>' : ""}
           ${Store.isAdmin() ? `
             <button class="btn btn-sm" id="shBatchBtn">+ Batch</button>
             <button class="btn btn-sm btn-primary" id="shAddBtn">+ Shot</button>
@@ -397,17 +397,23 @@
         const shotId = btn.getAttribute("data-quick-task-shot");
         const step = btn.getAttribute("data-quick-task-step");
         const shot = Store.getShot(shotId);
-        const t = Store.createTask({
-          entityType: "shot",
-          entityId: shotId,
-          step,
-          name: U.getDept(step).label,
-          status: "rdy",
-          endDate: shot ? shot.dueDate : U.addDaysISO(U.todayISO(), 7)
-        });
-        if (t) {
-          ctx.openInspector("task", t.id);
+        try {
+          const task = Store.createTask({
+            entityType: "shot",
+            entityId: shotId,
+            step,
+            name: U.getDept(step).label,
+            status: "rdy",
+            endDate: shot ? shot.dueDate : U.addDaysISO(U.todayISO(), 7)
+          });
+          if (!task) {
+            U.toast("Unable to create task. Check project access and try again.", "error");
+            return;
+          }
+          ctx.openInspector("task", task.id);
           U.toast(`Created ${U.getDept(step).label} task`, "success");
+        } catch (error) {
+          U.toast(error instanceof Error ? error.message : "Unable to create task.", "error");
         }
       });
     });

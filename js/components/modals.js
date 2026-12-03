@@ -120,19 +120,27 @@
     el.querySelector("#mCancel").onclick = close;
     el.querySelector("#mSave").onclick = () => {
       const steps = Array.from(el.querySelectorAll(".m-sh-step:checked")).map((c) => c.value);
-      Store.createShot({
-        sequence: el.querySelector("#mShSeq").value,
-        code: el.querySelector("#mShCode").value,
-        cutIn: Number(el.querySelector("#mShIn").value),
-        cutOut: Number(el.querySelector("#mShOut").value),
-        fps: proj ? proj.fps : 24,
-        priority: el.querySelector("#mShPrio").value,
-        dueDate: el.querySelector("#mShDue").value,
-        description: el.querySelector("#mShDesc").value,
-        defaultSteps: steps
-      });
-      U.toast("Shot created", "success");
-      close();
+      try {
+        const shot = Store.createShot({
+          sequence: el.querySelector("#mShSeq").value,
+          code: el.querySelector("#mShCode").value,
+          cutIn: Number(el.querySelector("#mShIn").value),
+          cutOut: Number(el.querySelector("#mShOut").value),
+          fps: proj ? proj.fps : 24,
+          priority: el.querySelector("#mShPrio").value,
+          dueDate: el.querySelector("#mShDue").value,
+          description: el.querySelector("#mShDesc").value,
+          defaultSteps: steps
+        });
+        if (!shot) {
+          U.toast("Unable to create shot. Check project access and try again.", "error");
+          return;
+        }
+        U.toast("Shot created", "success");
+        close();
+      } catch (error) {
+        U.toast(error instanceof Error ? error.message : "Unable to create shot.", "error");
+      }
     };
   }
 
@@ -193,18 +201,22 @@
     el.querySelector("#mCancel").onclick = close;
     el.querySelector("#mSave").onclick = () => {
       const defaultSteps = Array.from(el.querySelectorAll(".mb-step:checked")).map((c) => c.value);
-      const created = Store.batchCreateShots({
-        sequence: el.querySelector("#mbSeq").value,
-        prefix: el.querySelector("#mbPrefix").value,
-        startNum: Number(el.querySelector("#mbStart").value),
-        stepNum: Number(el.querySelector("#mbStep").value),
-        count: Number(el.querySelector("#mbCount").value),
-        cutIn: Number(el.querySelector("#mbIn").value),
-        cutOut: Number(el.querySelector("#mbOut").value),
-        defaultSteps
-      });
-      U.toast(`Created ${created.length} shots`, "success");
-      close();
+      try {
+        const created = Store.batchCreateShots({
+          sequence: el.querySelector("#mbSeq").value,
+          prefix: el.querySelector("#mbPrefix").value,
+          startNum: Number(el.querySelector("#mbStart").value),
+          stepNum: Number(el.querySelector("#mbStep").value),
+          count: Number(el.querySelector("#mbCount").value),
+          cutIn: Number(el.querySelector("#mbIn").value),
+          cutOut: Number(el.querySelector("#mbOut").value),
+          defaultSteps
+        });
+        U.toast(`Created ${created.length} shots`, "success");
+        close();
+      } catch (error) {
+        U.toast(error instanceof Error ? error.message : "Unable to create batch shots.", "error");
+      }
     };
   }
 
@@ -280,19 +292,26 @@
       const [entityType, entityId] = el.querySelector("#mtEntity").value.split(":");
       const step = el.querySelector("#mtStep").value;
       const name = el.querySelector("#mtName").value.trim() || U.getDept(step).label;
-      if (Store.createTask({
-        entityType,
-        entityId,
-        step,
-        name,
-        assigneeId: el.querySelector("#mtAssignee").value,
-        bidHours: Number(el.querySelector("#mtBid").value),
-        startDate: el.querySelector("#mtStart").value,
-        endDate: el.querySelector("#mtEnd").value
-      })) {
+      try {
+        const task = Store.createTask({
+          entityType,
+          entityId,
+          step,
+          name,
+          assigneeId: el.querySelector("#mtAssignee").value,
+          bidHours: Number(el.querySelector("#mtBid").value),
+          startDate: el.querySelector("#mtStart").value,
+          endDate: el.querySelector("#mtEnd").value
+        });
+        if (!task) {
+          U.toast("Unable to create task. Check project access and try again.", "error");
+          return;
+        }
         U.toast("Task created", "success");
+        close();
+      } catch (error) {
+        U.toast(error instanceof Error ? error.message : "Unable to create task.", "error");
       }
-      close();
     };
   }
 
@@ -341,14 +360,22 @@
     el.querySelector("#mSave").onclick = () => {
       const code = el.querySelector("#maCode").value.trim() || "AST_Untitled";
       const defaultSteps = Array.from(el.querySelectorAll(".ma-step:checked")).map((c) => c.value);
-      Store.createAsset({
-        code,
-        type: el.querySelector("#maType").value,
-        description: el.querySelector("#maDesc").value,
-        defaultSteps
-      });
-      U.toast("Asset created", "success");
-      close();
+      try {
+        const asset = Store.createAsset({
+          code,
+          type: el.querySelector("#maType").value,
+          description: el.querySelector("#maDesc").value,
+          defaultSteps
+        });
+        if (!asset) {
+          U.toast("Unable to create asset. Check project access and try again.", "error");
+          return;
+        }
+        U.toast("Asset created", "success");
+        close();
+      } catch (error) {
+        U.toast(error instanceof Error ? error.message : "Unable to create asset.", "error");
+      }
     };
   }
 

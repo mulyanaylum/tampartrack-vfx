@@ -18,6 +18,7 @@
     { id: "anim",      label: "Animation", short: "ANM", color: "#8b5cf6" },
     { id: "fx",        label: "FX / Sim",  short: "FX",  color: "#f97316" },
     { id: "lighting",  label: "Lighting",  short: "LGT", color: "#eab308" },
+    { id: "cleanup",   label: "CleanUp & Roto", short: "CLN", color: "#14b8a6" },
     { id: "comp",      label: "Comp",      short: "CMP", color: "#10b981" }
   ];
 
@@ -90,14 +91,21 @@
     return days + "d ago";
   }
 
+  function toLocalISO(d) {
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  }
+
   function todayISO() {
-    return new Date().toISOString().slice(0, 10);
+    return toLocalISO(new Date());
   }
 
   function addDaysISO(baseIso, days) {
     const d = new Date((baseIso || todayISO()) + "T00:00:00");
     d.setDate(d.getDate() + days);
-    return d.toISOString().slice(0, 10);
+    return toLocalISO(d);
   }
 
   function initials(name) {

@@ -3,6 +3,7 @@
 
   const U = global.Tracker.Utils;
   const Store = global.Tracker.Store;
+  const DataTools = global.Tracker.DataTools;
   const Views = global.Tracker.Views;
   const Inspector = global.Tracker.Components.Inspector;
   const Modals = global.Tracker.Components.Modals;
@@ -30,6 +31,7 @@
   function navigate(viewName) {
     if (!Views[viewName]) return;
     if (Store.isGuest() && (viewName === "tasks" || viewName === "team")) return;
+    if (Store.getRole() === "artist" && viewName === "shots") return;
     appState.currentView = viewName;
     document.querySelectorAll("#mainNav .nav-tab").forEach((tab) => {
       tab.classList.toggle("active", tab.getAttribute("data-view") === viewName);
@@ -74,6 +76,8 @@
     const dropdown = document.getElementById("projectDropdown");
     const isAdmin = Store.isAdmin();
     const isGuest = Store.isGuest();
+    const isArtist = Store.getRole() === "artist";
+    document.querySelector('#mainNav [data-view="shots"]').classList.toggle("hidden", isArtist);
     document.querySelector('#mainNav [data-view="tasks"]').classList.toggle("hidden", isGuest);
     document.querySelector('#mainNav [data-view="team"]').classList.toggle("hidden", isGuest);
     const quickAddWrap = document.querySelector(".quick-add-wrap");
@@ -178,6 +182,10 @@
     }
     dot.title = statusTxt.textContent;
     document.getElementById("importJsonBtn").classList.toggle("hidden", !isAdmin);
+    document.getElementById("importShotsCsvBtn").classList.toggle("hidden", !isAdmin);
+    document.getElementById("downloadShotsCsvTemplateBtn").classList.toggle("hidden", !isAdmin);
+    document.getElementById("exportGoogleSheetsBtn").classList.toggle("hidden", !isAdmin);
+    document.getElementById("googleSheetsResultLink").classList.toggle("hidden", !isAdmin || !document.getElementById("googleSheetsResultLink").getAttribute("href"));
     document.getElementById("resetDemoBtn").classList.toggle("hidden", !isAdmin);
   }
 
@@ -262,8 +270,15 @@
 
   function renderAll() {
     renderTopBar();
-    if (Store.isGuest() && (appState.currentView === "tasks" || appState.currentView === "team")) {
+    const isGuest = Store.isGuest();
+    const isArtist = Store.getRole() === "artist";
+    if (isGuest && (appState.currentView === "tasks" || appState.currentView === "team")) {
       appState.currentView = "overview";
+      document.querySelectorAll("#mainNav .nav-tab").forEach((tab) => {
+        tab.classList.toggle("active", tab.getAttribute("data-view") === appState.currentView);
+      });
+    } else if (isArtist && appState.currentView === "shots") {
+      appState.currentView = "tasks";
       document.querySelectorAll("#mainNav .nav-tab").forEach((tab) => {
         tab.classList.toggle("active", tab.getAttribute("data-view") === appState.currentView);
       });
@@ -394,6 +409,88 @@
     document.getElementById("exportCsvBtn").addEventListener("click", () => {
       const filtered = Views.shots.getFilteredShots(appState.searchQuery);
       Views.shots.exportShotsCsv(filtered);
+    });
+
+    document.getElementById("importShotsCsvBtn").addEventListener("click", () => {
+      if (!Store.isAdmin()) return;
+      closeAllMenus();
+      document.getElementById("importShotsCsvFile").click();
+    });
+
+    document.getElementById("downloadShotsCsvTemplateBtn").addEventListener("click", () => {
+      if (!Store.isAdmin()) return;
+      const project = Store.getActiveProject();
+      const filename = `${project ? project.code : "tampartrack"}_shots_import_template.csv`;
+      U.downloadFile(filename, DataTools.getCsvTemplate(), "text/csv;charset=utf-8");
+    });
+
+    document.getElementById("importShotsCsvFile").addEventListener("change", (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+      if (!Store.isAdmin()) {
+        U.toast("Only Admin/Lead can import shots.", "error");
+        event.target.value = "";
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const rows = DataTools.parseShotsCsv(reader.result);
+          const result = Store.importShotRows(rows);
+          U.toast(`CSV import complete: ${result.created} added, ${result.updated} updated.`, "success");
+        } catch (error) {
+          U.toast(`CSV import failed: ${error.message}`, "error");
+        } finally {
+          event.target.value = "";
+        }
+      };
+      reader.onerror = () => {
+        event.target.value = "";
+        U.toast("CSV import failed: the selected file could not be read.", "error");
+      };
+      reader.readAsText(file);
+    });
+
+    document.getElementById("exportGoogleSheetsBtn").addEventListener("click", async () => {
+      if (!Store.isAdmin()) return;
+      if (!global.location || global.location.protocol !== "https:") {
+        U.toast("Google Sheets export requires the HTTPS Firebase Hosting address.", "error");
+        return;
+      }
+
+      const clientIdKey = "tampartrack_google_oauth_client_id";
+      let clientId = localStorage.getItem(clientIdKey) || "";
+      if (!clientId) {
+        clientId = global.prompt(
+          "Enter your Google OAuth Web Client ID. It ends in .apps.googleusercontent.com. Do not enter a client secret."
+        ) || "";
+        clientId = clientId.trim();
+        if (!clientId) return;
+        if (!/^[\w.-]+\.apps\.googleusercontent\.com$/.test(clientId)) {
+          U.toast("That does not look like a Google OAuth Web Client ID.", "error");
+          return;
+        }
+        localStorage.setItem(clientIdKey, clientId);
+      }
+
+      const button = document.getElementById("exportGoogleSheetsBtn");
+      button.disabled = true;
+      button.textContent = "Creating Google Sheet...";
+      try {
+        const result = await DataTools.exportToGoogleSheets(Store.getState(), clientId);
+        const resultLink = document.getElementById("googleSheetsResultLink");
+        resultLink.href = result.url;
+        resultLink.textContent = `Open latest Google Sheet (${result.email})`;
+        resultLink.classList.remove("hidden");
+        U.toast(`Exported complete tracker data to ${result.email}.`, "success");
+        closeAllMenus();
+        document.getElementById("dataMenu").classList.remove("hidden");
+      } catch (error) {
+        U.toast(`Google Sheets export failed: ${error.message}`, "error");
+      } finally {
+        button.disabled = false;
+        button.textContent = "Export All Data to Google Sheets...";
+      }
     });
 
     document.getElementById("resetDemoBtn").addEventListener("click", () => {
