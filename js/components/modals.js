@@ -383,12 +383,14 @@
     const shots = Store.getShots();
     const assets = Store.getAssets();
     const team = Store.getTeam();
+    const uploadLimitMB = U.R2_MAX_UPLOAD_BYTES / (1000 * 1000);
     const defaultVal = opts.entityId ? `${opts.entityType}:${opts.entityId}` : (shots[0] ? `shot:${shots[0].id}` : "");
 
     let mediaUrl = "";
     let mediaType = "";
     let mediaKey = "";
     let mediaStoragePath = "";
+    let mediaStorageProvider = "";
     let thumbUrl = "";
     let mediaGeneration = 0;
     let mediaProcessing = false;
@@ -432,9 +434,9 @@
             <input class="input mono" type="number" id="mvEnd" value="1100" />
           </div>
           <div class="form-field full">
-            <label class="form-label">Optional Render / Playblast (Image or MP4/WebM)</label>
-            <input class="input" type="file" id="mvMediaFile" accept="image/*,video/mp4,video/webm" />
-            <div class="text-muted" id="mvFileNote" style="font-size:11px; margin-top:3px;">Uploaded media is stored in Firebase Cloud Storage. Leave blank to use interactive VFX slate proxy.</div>
+            <label class="form-label">Optional Render / Playblast (MP4, max ${uploadLimitMB} MB)</label>
+            <input class="input" type="file" id="mvMediaFile" accept="video/mp4,.mp4" />
+            <div class="text-muted" id="mvFileNote" style="font-size:11px; margin-top:3px;">Upload an MP4 video up to ${uploadLimitMB} MB to Cloudflare R2. Leave blank to use interactive VFX slate proxy.</div>
           </div>
           <div class="form-field full">
             <label class="form-label">Publish Notes</label>
@@ -476,15 +478,17 @@
       if (published) return;
       const key = mediaKey;
       const storagePath = mediaStoragePath;
+      const storageProvider = mediaStorageProvider;
       mediaKey = "";
       mediaStoragePath = "";
+      mediaStorageProvider = "";
       if (key) {
         U.deleteStoredVideo(key).catch((error) => {
           console.error("Could not remove the cancelled version's saved video:", error);
         });
       }
       if (storagePath) {
-        U.deleteCloudMedia(storagePath).catch((error) => {
+        U.deleteCloudMedia(storagePath, storageProvider).catch((error) => {
           console.error("Could not remove the cancelled version's uploaded media:", error);
         });
       }
@@ -495,8 +499,10 @@
       const generation = ++mediaGeneration;
       const previousMediaKey = mediaKey;
       const previousStoragePath = mediaStoragePath;
+      const previousStorageProvider = mediaStorageProvider;
       mediaKey = "";
       mediaStoragePath = "";
+      mediaStorageProvider = "";
       mediaUrl = "";
       mediaType = "";
       thumbUrl = "";
@@ -509,55 +515,49 @@
         });
       }
       if (previousStoragePath) {
-        U.deleteCloudMedia(previousStoragePath).catch((error) => {
-          console.error("Could not remove replaced media from Firebase Storage:", error);
+        U.deleteCloudMedia(previousStoragePath, previousStorageProvider).catch((error) => {
+          console.error("Could not remove replaced media from cloud storage:", error);
         });
       }
       if (!file) {
-        fileNote.textContent = "Uploaded media is stored in Firebase Cloud Storage. Leave blank to use interactive VFX slate proxy.";
+        fileNote.textContent = `Upload an MP4 video up to ${uploadLimitMB} MB to Cloudflare R2. Leave blank to use interactive VFX slate proxy.`;
+        return;
+      }
+
+      const project = Store.getActiveProject();
+      if (!project) {
+        mediaInput.value = "";
+        mediaError = null;
+        fileNote.textContent = "Could not upload media: Select a project before uploading.";
+        U.toast("Select a project before uploading media.", "error");
+        return;
+      }
+      const storagePath = `${project.id}/versions/${U.uid("media")}`;
+      try {
+        U.validateR2MediaUpload(file, storagePath);
+      } catch (error) {
+        mediaInput.value = "";
+        mediaError = null;
+        fileNote.textContent = `Upload rejected: ${error.message}`;
+        U.toast(`Upload rejected: ${error.message}`, "error");
         return;
       }
 
       mediaType = file.type;
       mediaProcessing = true;
       saveButton.disabled = true;
-      fileNote.textContent = "Uploading to Firebase Cloud Storage: 0%";
-      const project = Store.getActiveProject();
-      if (!project) {
-        mediaProcessing = false;
-        mediaType = "";
-        mediaError = new Error("Select a project before uploading media.");
-        fileNote.textContent = `Could not upload media: ${mediaError.message}`;
-        saveButton.disabled = false;
-        return;
-      }
-      const storagePath = `${project.id}/versions/${U.uid("media")}`;
+      fileNote.textContent = "Uploading to Cloudflare R2: 0%";
       const uploadFile = () => U.uploadMediaFile(file, storagePath, (percent) => {
         if (generation === mediaGeneration) {
-          fileNote.textContent = `Uploading to Firebase Cloud Storage: ${percent}%`;
+          fileNote.textContent = `Uploading to Cloudflare R2: ${percent}%`;
         }
       });
-      let saveMedia;
-      if (file.type.startsWith("image/")) {
-        const thumbnailPromise = U.readImageFileAsDataUrl(file, 960).then((dataUrl) => dataUrl).catch((error) => {
-          console.error("Could not create a thumbnail for the uploaded image:", error);
-          return "";
-        });
-        saveMedia = Promise.all([uploadFile(), thumbnailPromise]).then(([uploadedMedia, thumbnail]) => ({
-          mediaUrl: uploadedMedia.url,
-          mediaStoragePath: uploadedMedia.path,
-          thumbnail,
-          mediaType: file.type
-        }));
-      } else if (file.type.startsWith("video/")) {
-        saveMedia = uploadFile().then((uploadedMedia) => ({
-          mediaUrl: uploadedMedia.url,
-          mediaStoragePath: uploadedMedia.path,
-          mediaType: file.type
-        }));
-      } else {
-        saveMedia = Promise.reject(new Error("Choose a supported image or video file."));
-      }
+      const saveMedia = uploadFile().then((uploadedMedia) => ({
+        mediaUrl: uploadedMedia.url,
+        mediaStoragePath: uploadedMedia.path,
+        mediaStorageProvider: "r2",
+        mediaType: file.type
+      }));
 
       saveMedia.then((savedMedia) => {
         if (generation !== mediaGeneration) {
@@ -567,7 +567,7 @@
             });
           }
           if (savedMedia.mediaStoragePath) {
-            U.deleteCloudMedia(savedMedia.mediaStoragePath).catch((error) => {
+            U.deleteCloudMedia(savedMedia.mediaStoragePath, savedMedia.mediaStorageProvider).catch((error) => {
               console.error("Could not remove a replaced cloud media upload:", error);
             });
           }
@@ -577,13 +577,14 @@
         mediaType = savedMedia.mediaType;
         mediaKey = savedMedia.mediaKey || "";
         mediaStoragePath = savedMedia.mediaStoragePath || "";
+        mediaStorageProvider = savedMedia.mediaStorageProvider || "";
         thumbUrl = savedMedia.thumbnail || "";
-        fileNote.textContent = `Uploaded to Firebase Cloud Storage: ${file.name}`;
+        fileNote.textContent = `Uploaded to Cloudflare R2: ${file.name}`;
       }).catch((error) => {
         if (generation !== mediaGeneration) return;
         mediaError = error;
         mediaType = "";
-        fileNote.textContent = `Could not upload media to Firebase Storage: ${error.message}`;
+        fileNote.textContent = `Could not upload media to Cloudflare R2: ${error.message}`;
       }).finally(() => {
         if (generation !== mediaGeneration) return;
         mediaProcessing = false;
@@ -619,6 +620,7 @@
         mediaType,
         mediaKey,
         mediaStoragePath,
+        mediaStorageProvider,
         thumbnail: thumbUrl
       });
       if (!version) {

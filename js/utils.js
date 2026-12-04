@@ -37,6 +37,12 @@
     { id: "low",    label: "Low" }
   ];
 
+  const R2_MAX_UPLOAD_BYTES = 25 * 1000 * 1000;
+  const R2_MAX_UPLOAD_MB = 25;
+  const R2_MEDIA_TYPE = "video/mp4";
+  const R2_UPLOAD_WORKER_URL = "https://tampartrack-r2-upload.mulyannuarsa.workers.dev";
+  const R2_DELETE_DISABLED_MESSAGE = "Cloudflare R2 deletion is disabled. Remove this media manually from the R2 bucket.";
+
   function uid(prefix) {
     return (prefix || "id") + "_" + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
   }
@@ -362,35 +368,96 @@
   }
 
   function uploadMediaFile(file, path, onProgress) {
-    const sdk = global.firebase;
-    if (!sdk || !Array.isArray(sdk.apps) || !sdk.apps.length || typeof sdk.storage !== "function") {
-      return Promise.reject(new Error("Firebase Storage is unavailable. Check the Firebase Storage SDK and configuration."));
-    }
-    if (!file || !path) {
-      return Promise.reject(new Error("A media file and storage path are required."));
-    }
-
-    let task;
     try {
-      task = sdk.storage().ref(path).put(file, { contentType: file.type || "application/octet-stream" });
+      validateR2MediaUpload(file, path);
     } catch (error) {
       return Promise.reject(error);
     }
 
+    if (typeof onProgress === "function") {
+      onProgress(0);
+    }
+
+    const uploadUrl = new URL(R2_UPLOAD_WORKER_URL);
+    uploadUrl.searchParams.set("key", path);
+
     return new Promise((resolve, reject) => {
-      task.on("state_changed", (snapshot) => {
-        if (onProgress && snapshot.totalBytes) {
-          onProgress(Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100));
+      const request = new XMLHttpRequest();
+      request.open("PUT", uploadUrl.toString());
+      request.setRequestHeader("Content-Type", R2_MEDIA_TYPE);
+      request.upload.addEventListener("progress", (event) => {
+        if (typeof onProgress === "function" && event.lengthComputable) {
+          onProgress(Math.round((event.loaded / event.total) * 100));
         }
-      }, reject, () => {
-        task.snapshot.ref.getDownloadURL().then((url) => resolve({ path, url })).catch(reject);
       });
+      request.addEventListener("load", () => {
+        let response = {};
+        try {
+          response = JSON.parse(request.responseText || "{}");
+        } catch (error) {
+          reject(new Error("Cloudflare Worker returned an invalid upload response."));
+          return;
+        }
+
+        if (request.status < 200 || request.status >= 300) {
+          reject(new Error(response.error || `Cloudflare R2 upload failed (HTTP ${request.status}).`));
+          return;
+        }
+        if (response.objectKey !== path || typeof response.publicUrl !== "string") {
+          reject(new Error("Cloudflare Worker returned an incomplete or mismatched upload response."));
+          return;
+        }
+
+        let mediaUrl;
+        try {
+          mediaUrl = new URL(response.publicUrl);
+        } catch (error) {
+          reject(new Error("Cloudflare Worker returned an invalid public media URL."));
+          return;
+        }
+        if (mediaUrl.protocol !== "https:") {
+          reject(new Error("Cloudflare Worker returned a non-HTTPS media URL."));
+          return;
+        }
+
+        if (typeof onProgress === "function") onProgress(100);
+        resolve({ path: response.objectKey, url: response.publicUrl });
+      });
+      request.addEventListener("error", () => {
+        reject(new Error("Could not connect to the Cloudflare upload Worker. Check its CORS and R2 bucket binding."));
+      });
+      request.addEventListener("abort", () => {
+        reject(new Error("Cloudflare R2 upload was cancelled."));
+      });
+      request.send(file);
     });
   }
 
-  function deleteCloudMedia(path) {
-    const sdk = global.firebase;
+  function isR2MediaPath(path) {
+    return typeof path === "string" && /^[A-Za-z0-9_-]{1,80}\/versions\/media_[A-Za-z0-9_-]{1,80}$/.test(path);
+  }
+
+  function validateR2MediaUpload(file, path) {
+    if (!file) throw new Error("Choose an MP4 video to upload.");
+    if (!isR2MediaPath(path)) {
+      throw new Error("Media must use the project versions path format.");
+    }
+    if (file.type !== R2_MEDIA_TYPE) {
+      throw new Error("Only video/mp4 files are supported.");
+    }
+    if (!Number.isSafeInteger(file.size) || file.size <= 0 || file.size > R2_MAX_UPLOAD_BYTES) {
+      throw new Error(`Choose an MP4 larger than 0 bytes and no larger than ${R2_MAX_UPLOAD_MB} MB.`);
+    }
+    return true;
+  }
+
+  function deleteCloudMedia(path, provider) {
     if (!path) return Promise.resolve();
+    if (provider === "r2" || isR2MediaPath(path)) {
+      return Promise.reject(new Error(R2_DELETE_DISABLED_MESSAGE));
+    }
+
+    const sdk = global.firebase;
     if (!sdk || !Array.isArray(sdk.apps) || !sdk.apps.length || typeof sdk.storage !== "function") {
       return Promise.reject(new Error("Firebase Storage is unavailable; the uploaded file could not be removed."));
     }
@@ -428,6 +495,9 @@
     csvEscape,
     readImageFileAsDataUrl,
     uploadMediaFile,
+    isR2MediaPath,
+    validateR2MediaUpload,
+    R2_MAX_UPLOAD_BYTES,
     deleteCloudMedia,
     storeVideoFile,
     getStoredVideo,

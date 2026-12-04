@@ -946,6 +946,7 @@
       mediaType: "",
       mediaKey: "",
       mediaStoragePath: "",
+      mediaStorageProvider: "",
       thumbnail: "",
       createdAt: new Date().toISOString()
     }, data, { projectId });
@@ -1123,6 +1124,10 @@
     if (!isAdmin()) return false;
     const version = getVersion(id);
     if (!version) return false;
+    if (version.mediaStorageProvider === "r2" || U.isR2MediaPath(version.mediaStoragePath)) {
+      U.toast("R2-backed version deletion is disabled in the app. Manage its media manually in Cloudflare R2.", "error");
+      return false;
+    }
     state.versions = state.versions.filter((version) => version.id !== id);
     state.notes = state.notes.filter((note) => note.versionId !== id);
     if (version.mediaKey) {
@@ -1131,7 +1136,7 @@
       });
     }
     if (version.mediaStoragePath) {
-      U.deleteCloudMedia(version.mediaStoragePath).catch((error) => {
+      U.deleteCloudMedia(version.mediaStoragePath, version.mediaStorageProvider).catch((error) => {
         console.error("Could not remove the deleted version's cloud media:", error);
       });
     }
@@ -1171,6 +1176,12 @@
   function deleteProject(id) {
     if (!isSuperuser() || state.projects.length <= 1 || !state.projects.some((project) => project.id === id)) return false;
     const projectVersions = state.versions.filter((version) => version.projectId === id);
+    if (projectVersions.some((version) =>
+      version.mediaStorageProvider === "r2" || U.isR2MediaPath(version.mediaStoragePath)
+    )) {
+      U.toast("Project deletion is disabled while it contains R2 media. Manage its media manually in Cloudflare R2.", "error");
+      return false;
+    }
     state.projects = state.projects.filter((project) => project.id !== id);
     ["shots", "assets", "tasks", "versions", "notes"].forEach((name) => {
       state[name] = state[name].filter((item) => item.projectId !== id);
@@ -1182,7 +1193,7 @@
         });
       }
       if (version.mediaStoragePath) {
-        U.deleteCloudMedia(version.mediaStoragePath).catch((error) => {
+        U.deleteCloudMedia(version.mediaStoragePath, version.mediaStorageProvider).catch((error) => {
           console.error("Could not remove a deleted project's cloud media:", error);
         });
       }
